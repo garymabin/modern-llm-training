@@ -84,3 +84,40 @@ ls -lh ~/track-r-checkpoints.tar.gz
 1. Transfer `~/track-r-checkpoints.tar.gz` to `binma-llm-pc` (or verify it is saved on persistent Higgsfield storage) and confirm `tar -tzf` succeeds.
 2. **Immediately stop/terminate the Higgsfield instance** to stop credit billing.
 3. Back on `binma-llm-pc`, convert all 3 checkpoints with `python scripts/export_gguf.py` and compare side-by-side on `probes.json`.
+
+## Verified Higgsfield AI Sanity Check (2026-12-19, 1x RTX PRO 6000)
+
+### 1. Cloud Environment Specs
+- **GPU**: NVIDIA RTX PRO 6000 Blackwell Server Edition (97,887 MiB VRAM, driver 620.70.10, sm_120, 98 credits/h, billed per second)
+- **Host**: 20 vCPUs, 1.0 TiB RAM, `/workspace` persistent volume (382 GiB available)
+- **Base Image**: `/opt/venv/bin/python3` (Python 3.12.3), `torch 2.13.0+cu130`, CUDA 13.0, `triton 3.7.1`, runs as `root`
+- **Sanity Check Cost**: 32.37 credits (~20 min including env troubleshooting)
+
+### 2. Measured Throughput (107.76M Qwen3ForCausalLM, seq_len=1024, fp32 master + bf16 autocast + fused AdamW)
+
+| Mode | micro_batch_size | Throughput (tok/s) | Peak VRAM | Speedup vs 5060 Ti (26.9k tok/s) |
+| :--- | :--- | :--- | :--- | :--- |
+| Eager | 8 | 143,993 | 9,234 MiB | 5.3x |
+| Eager | 16 | 141,157 | 16,945 MiB | 5.2x |
+| Eager | 32 | 126,073 | 32,360 MiB | 4.7x |
+| Eager | 64 | 121,188 | 63,165 MiB | 4.5x |
+| **torch.compile** | **32** | **281,086** | **19,338 MiB** | **10.4x (40% lower VRAM)** |
+
+- **HF Streaming (`HuggingFaceFW/fineweb-edu`, `sample-10BT`, unauthenticated)**: 1,075 docs/s (3,000 docs / 14.47M chars in 2.79s).
+- **R1 Budget Projection (`torch.compile` @ ~281k tok/s, 98 credits/h)**:
+  - **1.5B tokens**: ~1.48h training (~145 credits) + ~20-25m sharding (~35-40 credits) = **~185 credits total**
+  - **2.0B tokens**: ~1.98h training (~194 credits) + ~25-30m sharding (~45-50 credits) = **~245 credits total**
+
+### 3. Cloud Gotchas & Fast Bootstrap (~25s per fresh boot)
+1. **Do NOT create `.venv` inside `/workspace`**: `/workspace` is a persistent network volume (`/__modal/volumes/...`) that is very slow for unpacking thousands of tiny `.py` files and causes `pip` timeouts. Keep code, `HF_HOME`, data shards, and checkpoints in `/workspace`, and install HF packages directly into the container's local SSD `/opt/venv` (reusing preinstalled `torch 2.13.0+cu130`).
+2. **Always install `gcc g++ python3.12-dev` on boot**: The base image lacks `gcc` and `Python.h` (same pitfall as local Ubuntu 24.04). Installing them as `root` takes ~10s and unlocks `torch.compile` (2.2x throughput, 40% less VRAM).
+3. **Run long jobs with `nohup` & raise/disable idle auto-pause**: Remote exec commands time out at 60-90s. Launch sharding and training via `nohup ... > /workspace/modern-llm-training/track-r/runs/r1.log 2>&1 &`, poll logs periodically, and raise/disable idle auto-pause so unattended training is not stopped early.
+4. **Keep `os._exit(0)` in `datasets` streaming scripts**: Avoids Python 3.12 `datasets` + `tokenizers` teardown hangs.
+
+Fast ~25s bootstrap on every fresh Higgsfield AI compute box:
+
+    DEBIAN_FRONTEND=noninteractive apt-get update -qq && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq gcc g++ python3.12-dev > /dev/null
+    /opt/venv/bin/pip install -q --no-cache-dir transformers datasets tokenizers trl accelerate safetensors
+    export HF_HOME=/workspace/.cache/huggingface
+    mkdir -p "$HF_HOME"
