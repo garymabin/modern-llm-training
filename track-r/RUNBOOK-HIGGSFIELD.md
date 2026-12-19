@@ -10,7 +10,7 @@
 - **Safety redlines**: only run R0-verified scripts; bind any monitor to `127.0.0.1` only; never use `trust_remote_code=True`; never print `HF_TOKEN` or SSH keys.
 
 ## 1. Fast Instance Bootstrap (~25s on Every Fresh Boot)
-~~bash
+```bash
 set -e
 
 # 1) Unlock torch.compile on container local SSD (~10s, runs as root)
@@ -31,12 +31,12 @@ else
 fi
 cd /workspace/modern-llm-training/track-r
 mkdir -p runs
-~~
+```
 *(Optional: set `export HF_TOKEN=...` in-session without echoing it to avoid unauthenticated HF Hub rate limits.)*
 
 ## 2. Prepare 2.0B Pretrain Shards (~4 GB on `/workspace`, ~25–30 min)
 Remote exec calls time out at 60–90s, so always launch sharding and training in the background with `nohup`:
-~~bash
+```bash
 export HF_HOME=/workspace/.cache/huggingface
 cd /workspace/modern-llm-training/track-r
 nohup /opt/venv/bin/python3 scripts/prepare_pretrain_data.py \
@@ -46,12 +46,12 @@ nohup /opt/venv/bin/python3 scripts/prepare_pretrain_data.py \
   --shard-tokens 100000000 \
   > runs/prepare_2b.log 2>&1 &
 echo "PID=$!"
-~~
+```
 Monitor progress: `tail -n 30 runs/prepare_2b.log` (script flushes and exits cleanly via `os._exit(0)` to avoid Python 3.12 streaming teardown hangs).
 
 ## 3. R1: Pretrain ~108M Qwen3 (2.0B tokens @ 262,144 tok/step = 7,630 steps)
 Verified on 1x RTX PRO 6000 with `--compile`: **~281k tok/s**, **~19.3 GiB peak VRAM**, **~1.98h (~194 credits)**.
-~~bash
+```bash
 export HF_HOME=/workspace/.cache/huggingface
 cd /workspace/modern-llm-training/track-r
 nohup /opt/venv/bin/python3 scripts/train_pretrain.py \
@@ -67,12 +67,12 @@ nohup /opt/venv/bin/python3 scripts/train_pretrain.py \
   --resume auto --compile \
   > runs/r1_pretrain.log 2>&1 &
 echo "PID=$!"
-~~
+```
 Monitor progress: `tail -n 30 runs/r1_pretrain.log` and `nvidia-smi`.
 
 ## 4. R2: SFT (50K SmolTalk, Assistant-Only Loss)
 50,000 samples / (16 * 4 = 64) = ~781 steps/epoch -> 2 epochs = 1,560 steps:
-~~bash
+```bash
 export HF_HOME=/workspace/.cache/huggingface
 cd /workspace/modern-llm-training/track-r
 nohup /opt/venv/bin/python3 scripts/train_sft.py \
@@ -84,11 +84,11 @@ nohup /opt/venv/bin/python3 scripts/train_sft.py \
   --lr 5e-5 --min-lr 5e-6 --log-interval 50 \
   > runs/r2_sft.log 2>&1 &
 echo "PID=$!"
-~~
+```
 
 ## 5. R3: DPO (10K UltraFeedback, beta=0.1)
 10,000 pairs / (8 * 4 = 32) = 312 steps (1 epoch):
-~~bash
+```bash
 export HF_HOME=/workspace/.cache/huggingface
 cd /workspace/modern-llm-training/track-r
 nohup /opt/venv/bin/python3 scripts/train_dpo.py \
@@ -99,18 +99,18 @@ nohup /opt/venv/bin/python3 scripts/train_dpo.py \
   --max-steps 312 --lr 1e-5 --beta 0.1 --log-interval 20 \
   > runs/r3_dpo.log 2>&1 &
 echo "PID=$!"
-~~
+```
 
 ## 6. Run Fixed Probes Across All 3 Stages
-~~bash
+```bash
 cd /workspace/modern-llm-training/track-r
 /opt/venv/bin/python3 scripts/eval_probes.py --model-dir runs/r1_pretrain/final --output runs/r1_pretrain/probes_r1.json
 /opt/venv/bin/python3 scripts/eval_probes.py --model-dir runs/r2_sft/final      --output runs/r2_sft/probes_r2.json
 /opt/venv/bin/python3 scripts/eval_probes.py --model-dir runs/r3_dpo/final      --output runs/r3_dpo/probes_r3.json
-~~
+```
 
 ## 7. Package to `/workspace`, Stop Instance Immediately, & Export Locally
-~~bash
+```bash
 cd /workspace/modern-llm-training/track-r
 tar -czf /workspace/track-r-checkpoints.tar.gz \
   runs/r1_pretrain/final runs/r1_pretrain/metrics.jsonl runs/r1_pretrain/probes_r1.json \
@@ -118,7 +118,7 @@ tar -czf /workspace/track-r-checkpoints.tar.gz \
   runs/r3_dpo/final      runs/r3_dpo/metrics.jsonl      runs/r3_dpo/probes_r3.json
 ls -lh /workspace/track-r-checkpoints.tar.gz
 tar -tzf /workspace/track-r-checkpoints.tar.gz | head -n 20
-~~
+```
 1. Verify `/workspace/track-r-checkpoints.tar.gz` is intact on persistent storage (and transfer back to `binma-llm-pc`).
 2. **Immediately stop the Higgsfield AI instance** to halt per-second billing.
 3. Back on `binma-llm-pc`, export all 3 checkpoints with `python scripts/export_gguf.py` and compare side-by-side via `llama-server` (`--host 127.0.0.1 --port 8080 --jinja`).
