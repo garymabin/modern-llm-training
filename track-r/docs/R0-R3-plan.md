@@ -1,5 +1,7 @@
 # Track R 初稿：从零预训练与后训练全链路（R0–R3 作战计划）
 
+> 📌 **文档索引**：本文件原名 `README-R0.md`，现位于 `track-r/docs/`，覆盖 R0–R3。后续任务见 [R4 任务规格](./R4-rlvr-grpo.md)；总览见 [track-r/README.md](../README.md)。
+
 > 创建日期：2026-12-17（供 Neon 细化成可执行脚本与验证步骤）
 > 参考蓝图：[@sermakarevich — How LLMs are trained](https://x.com/sermakarevich/status/2125651890838888581)（Level 0：~108M Qwen 风格小模型从随机权重走通全链路）
 
@@ -70,7 +72,7 @@
    - **R0 验收**：在 5060 Ti 上跑通 200 步冒烟，记录 tok/s、峰值显存、loss 下降，并验证中断后 `--resume` 无缝续训；估算在 RTX PRO 6000 / B200 上跑 1.5B–2B tokens 所需步数与时长。
 6. [ ] **SFT 与 DPO 脚本（`train_sft.py`、`train_dpo.py`）**：基于 `trl`（或简洁 PyTorch）写好，在本地用冒烟 checkpoint 分别跑通 50–100 步确认无报错。
 7. [ ] **探针评测与 GGUF 导出冒烟（`eval_probes.py`）**：对冒烟 checkpoint 跑一次 `probes.json`，并用 `~/llama.cpp/convert_hf_to_gguf.py` 验证能成功导出 GGUF 并被 `llama-cli` / `llama-server` 加载。
-8. [ ] **远程开机清单**：整理一份 `RUNBOOK-HIGGSFIELD.md`，写清开机后同步代码/数据、一键启动 R1→R2→R3、定期回传/持久化 checkpoint 以及跑完停机的命令。
+8. [ ] **远程开机清单**：整理一份 [`R0-R3-runbook-higgsfield.md`](./R0-R3-runbook-higgsfield.md)（原 `RUNBOOK-HIGGSFIELD.md`），写清开机后同步代码/数据、一键启动 R1→R2→R3、定期回传/持久化 checkpoint 以及跑完停机的命令。
 
 ---
 
@@ -79,3 +81,9 @@
 - 拉取公开 HF 数据集只用本机已配置的只读 token；不使用 `trust_remote_code=True`。
 - 不在远程服务上暴露公网端口（任何本地监控/TensorBoard 仅绑定 `127.0.0.1`）。
 - Higgsfield 开机前先确认实时单价和剩余额度；远程只跑已验证无 bug 的完整训练，跑完确认 checkpoint 已持久化/回传后立刻停机。
+
+---
+
+## 5. 后续：R4（已拆分为独立任务文档）
+
+原计划中的 “12/21 重置后 R4 RLVR” 已拆分为独立规格：[R4-rlvr-grpo.md](./R4-rlvr-grpo.md)（`Qwen3-0.6B` GSM8K GRPO 主跑 + 可选 108M 负向对照）。
